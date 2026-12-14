@@ -4,7 +4,9 @@ import {
   ASSETS,
   FEATURED_SINGLES,
   INITIAL_REVIEWS,
+  MERCH_PRODUCTS,
   ROADSIDE_MELODIES,
+  TOUR_EVENTS,
   type AudioTrack,
   type GalleryItem,
   type MerchProduct,
@@ -21,12 +23,30 @@ import {
   updateBagItemQuantity,
   type BagItem,
 } from './utils/storeLogic';
+import {
+  managedArticleToPublicArticle,
+  managedMerchToPublicProduct,
+  type ManagedTrack,
+} from './utils/adminLogic';
+import {
+  fetchArticleComments,
+  fetchPublicActiveMerch,
+  fetchPublicPublishedArticles,
+  fetchPublicShows,
+  fetchPublicTracks,
+  submitArticleComment,
+  submitBookingInquiry,
+  submitDispatchSubscriber,
+  submitMerchOrder,
+  submitTicketOrder,
+} from './lib/cmsService';
 import { Navbar } from './components/Navbar';
 import { HeroSection } from './components/HeroSection';
 import { FeaturedSingleCard } from './components/AudioPlayerCard';
 import { BurgundyStatsAndTour } from './components/BurgundyStatsAndTour';
 import { NewAlbumSection } from './components/NewAlbumSection';
 import { DarkEditorialAndFooter } from './components/DarkEditorialAndFooter';
+import { AdminConsole } from './components/admin/AdminConsole';
 import {
   ArticleReaderModal,
   ContactModal,
@@ -35,10 +55,47 @@ import {
   ShoppingBagModal,
   TicketBookingModal,
   VideoModal,
+  type MerchCheckoutPayload,
+  type TicketOrderPayload,
 } from './components/Modals';
 
+function isAdminLocation(): boolean {
+  if (typeof window === 'undefined') return false;
+  const hash = window.location.hash.toLowerCase();
+  const params = new URLSearchParams(window.location.search);
+  return hash === '#admin' || hash.startsWith('#admin/') || params.get('admin') === '1';
+}
+
 export default function App() {
-  const allTracks = useMemo(() => [...ALBUM_TRACKS, ...ROADSIDE_MELODIES], []);
+  const [adminMode, setAdminMode] = useState<boolean>(() => isAdminLocation());
+
+  // Live CMS-backed state with built-in KSG Di Don defaults
+  const [cmsTracks, setCmsTracks] = useState<ManagedTrack[]>([]);
+  const [shows, setShows] = useState<TourEvent[]>(TOUR_EVENTS);
+  const [merchProducts, setMerchProducts] = useState<MerchProduct[]>(MERCH_PRODUCTS);
+  const [articles, setArticles] = useState<ReviewArticle[]>(INITIAL_REVIEWS);
+
+  const featuredSingles = useMemo<AudioTrack[]>(() => {
+    const pinned = cmsTracks.filter((t) => t.featured);
+    if (pinned.length > 0) return pinned;
+    const singles = cmsTracks.filter((t) => t.category === 'single');
+    return singles.length > 0 ? singles.slice(0, 3) : FEATURED_SINGLES;
+  }, [cmsTracks]);
+
+  const albumTracks = useMemo<AudioTrack[]>(() => {
+    const nonRoadside = cmsTracks.filter((t) => t.category !== 'roadside');
+    return nonRoadside.length > 0 ? nonRoadside : ALBUM_TRACKS;
+  }, [cmsTracks]);
+
+  const roadsideTracks = useMemo<AudioTrack[]>(() => {
+    const acoustic = cmsTracks.filter((t) => t.category === 'roadside');
+    return acoustic.length > 0 ? acoustic : ROADSIDE_MELODIES;
+  }, [cmsTracks]);
+
+  const allTracks = useMemo(
+    () => [...albumTracks, ...roadsideTracks],
+    [albumTracks, roadsideTracks]
+  );
 
   // Unified Audio Playback State (single active track across entire site)
   const [activeTrackId, setActiveTrackId] = useState<string>(ALBUM_TRACKS[0].id);
@@ -51,7 +108,6 @@ export default function App() {
   const [reservedCounts, setReservedCounts] = useState<Record<string, number>>({});
   const [bagItems, setBagItems] = useState<BagItem[]>([]);
   const [bagOpen, setBagOpen] = useState<boolean>(false);
-  const [articles, setArticles] = useState<ReviewArticle[]>(INITIAL_REVIEWS);
   const [selectedEvent, setSelectedEvent] = useState<TourEvent | null>(null);
   const [selectedArticleId, setSelectedArticleId] = useState<string | null>(null);
   const [contactOpen, setContactOpen] = useState<boolean>(false);
@@ -60,8 +116,74 @@ export default function App() {
   const [lightboxItem, setLightboxItem] = useState<GalleryItem | null>(null);
   const [selectedVideo, setSelectedVideo] = useState<OfficialVideo | null>(null);
 
+  // Sync admin mode with browser hash navigation
+  useEffect(() => {
+    const onHashChange = () => {
+      setAdminMode(isAdminLocation());
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  // Load live Firestore CMS collections when viewing the public site
+  const loadPublicCms = useCallback(async () => {
+    try {
+      const [liveTracks, liveShows, liveMerch, liveArticles] = await Promise.all([
+        fetchPublicTracks(),
+        fetchPublicShows(),
+        fetchPublicActiveMerch(),
+        fetchPublicPublishedArticles(),
+      ]);
+
+      if (liveTracks.length > 0) {
+        setCmsTracks(liveTracks);
+      }
+      if (liveShows.length > 0) {
+        setShows(liveShows);
+      }
+      if (liveMerch.length > 0) {
+        setMerchProducts(liveMerch.map(managedMerchToPublicProduct));
+      }
+      if (liveArticles.length > 0) {
+        const withComments = await Promise.all(
+          liveArticles.map(async (article) => {
+            const comments = await fetchArticleComments(article.id);
+            return managedArticleToPublicArticle(article, comments);
+          })
+        );
+        setArticles(withComments);
+      }
+    } catch {
+      // Keep built-in KSG Di Don fallback catalog if offline
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!adminMode) {
+      void loadPublicCms();
+    } else {
+      setIsPlaying(false);
+      synthEngine.stop();
+    }
+  }, [adminMode, loadPublicCms]);
+
+  const enterAdmin = useCallback(() => {
+    setIsPlaying(false);
+    synthEngine.stop();
+    window.location.hash = 'admin';
+    setAdminMode(true);
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, []);
+
+  const exitAdmin = useCallback(() => {
+    const cleanUrl = `${window.location.pathname}`;
+    window.history.replaceState(null, '', cleanUrl);
+    setAdminMode(false);
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, []);
+
   const activeTrack = useMemo(
-    () => allTracks.find((t) => t.id === activeTrackId) || ALBUM_TRACKS[0],
+    () => allTracks.find((t) => t.id === activeTrackId) || allTracks[0] || ALBUM_TRACKS[0],
     [allTracks, activeTrackId]
   );
 
@@ -73,7 +195,7 @@ export default function App() {
   }, [volume, isMuted]);
 
   useEffect(() => {
-    if (isPlaying) {
+    if (isPlaying && !adminMode) {
       synthEngine.start(activeTrack);
     } else {
       synthEngine.stop();
@@ -81,11 +203,11 @@ export default function App() {
     return () => {
       synthEngine.stop();
     };
-  }, [isPlaying, activeTrack]);
+  }, [isPlaying, activeTrack, adminMode]);
 
   // Advance playback clock cleanly while playing
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!isPlaying || adminMode) return;
     const interval = window.setInterval(() => {
       setTrackTimes((prev) => {
         const current = prev[activeTrack.id] || 0;
@@ -97,7 +219,7 @@ export default function App() {
       });
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [isPlaying, activeTrack]);
+  }, [isPlaying, activeTrack, adminMode]);
 
   const handleTogglePlay = useCallback(
     (track: AudioTrack) => {
@@ -113,10 +235,10 @@ export default function App() {
 
   const handleTogglePlayById = useCallback(
     (trackId: string) => {
-      const target = allTracks.find((t) => t.id === trackId) || ALBUM_TRACKS[0];
+      const target = allTracks.find((t) => t.id === trackId) || albumTracks[0];
       handleTogglePlay(target);
     },
-    [allTracks, handleTogglePlay]
+    [allTracks, albumTracks, handleTogglePlay]
   );
 
   const handleSelectTrack = useCallback((track: AudioTrack, autoPlay = true) => {
@@ -143,18 +265,19 @@ export default function App() {
   }, []);
 
   const handlePlayLeadSingle = useCallback(() => {
-    setActiveTrackId(ALBUM_TRACKS[0].id);
+    setActiveTrackId(albumTracks[0].id);
     setIsPlaying(true);
     const albumEl = document.getElementById('album');
     if (albumEl) {
       albumEl.scrollIntoView({ behavior: 'smooth' });
     }
-  }, []);
+  }, [albumTracks]);
 
-  const handleConfirmReservation = useCallback((eventId: string, quantity: number) => {
+  const handleConfirmReservation = useCallback(async (payload: TicketOrderPayload) => {
+    await submitTicketOrder(payload);
     setReservedCounts((prev) => ({
       ...prev,
-      [eventId]: (prev[eventId] || 0) + quantity,
+      [payload.showId]: (prev[payload.showId] || 0) + payload.quantity,
     }));
   }, []);
 
@@ -174,6 +297,22 @@ export default function App() {
     setBagItems((prev) => updateBagItemQuantity(prev, key, delta));
   }, []);
 
+  const handleMerchCheckout = useCallback(async (payload: MerchCheckoutPayload) => {
+    await submitMerchOrder(payload);
+    setBagItems([]);
+  }, []);
+
+  const handleSubmitInquiry = useCallback(
+    async (payload: { name: string; email: string; inquiryType: string; message: string }) => {
+      await submitBookingInquiry(payload);
+    },
+    []
+  );
+
+  const handleSubscribeDispatch = useCallback(async (email: string) => {
+    await submitDispatchSubscriber(email, 'website-dispatch');
+  }, []);
+
   const handleAddComment = useCallback((articleId: string, author: string, body: string) => {
     const today = new Date().toLocaleDateString('en-US', {
       month: 'short',
@@ -181,6 +320,7 @@ export default function App() {
       year: 'numeric',
     });
     setArticles((prev) => addCommentToArticle(prev, articleId, author, body, today));
+    void submitArticleComment(articleId, author, body, today);
   }, []);
 
   const openBookingWithTopic = useCallback((topic: string) => {
@@ -192,6 +332,10 @@ export default function App() {
     () => articles.find((a) => a.id === selectedArticleId) || null,
     [articles, selectedArticleId]
   );
+
+  if (adminMode) {
+    return <AdminConsole onExitAdmin={exitAdmin} />;
+  }
 
   return (
     <div className="min-h-screen bg-[#0E0D15] text-[#0E0D15]">
@@ -254,9 +398,9 @@ export default function App() {
             </h2>
           </div>
 
-          {/* Featured 2026 Singles Audio Cards (Chitekete, Summer Time, Pedyo Neni) */}
+          {/* Featured 2026 Singles Audio Cards (Live CMS-synced) */}
           <div className="relative z-10 max-w-[1260px] mx-auto px-5 sm:px-8 mt-16 sm:mt-24 space-y-8">
-            {FEATURED_SINGLES.map((single) => (
+            {featuredSingles.map((single) => (
               <FeaturedSingleCard
                 key={single.id}
                 track={single}
@@ -275,6 +419,7 @@ export default function App() {
 
         {/* Sections 4, 5, 6: Burgundy Studio Stats, Production Credits & Upcoming Shows */}
         <BurgundyStatsAndTour
+          shows={shows}
           reservedCounts={reservedCounts}
           onSelectEvent={(evt) => setSelectedEvent(evt)}
           onPlayLeadSingle={handlePlayLeadSingle}
@@ -283,6 +428,8 @@ export default function App() {
 
         {/* Sections 7, 8, 9: Official Videos, 2026 Catalog Player & Collaborator Quotes */}
         <NewAlbumSection
+          albumTracks={albumTracks}
+          roadsideTracks={roadsideTracks}
           activeTrackId={activeTrackId}
           isPlaying={isPlaying}
           trackTimes={trackTimes}
@@ -299,6 +446,7 @@ export default function App() {
         {/* Sections 10, 11, 12, 13: Dark Studio Capsule Merch, Stories, Collaborate/EPK & Footer */}
         <DarkEditorialAndFooter
           articles={articles}
+          merchProducts={merchProducts}
           bagCount={bagSummary.count}
           onOpenArticle={(article) => setSelectedArticleId(article.id)}
           onOpenContact={() => openBookingWithTopic('Live Show Booking')}
@@ -306,6 +454,8 @@ export default function App() {
           onOpenLightbox={(item) => setLightboxItem(item)}
           onAddToBag={handleAddToBag}
           onOpenBag={() => setBagOpen(true)}
+          onSubscribeDispatch={handleSubscribeDispatch}
+          onOpenAdmin={enterAdmin}
         />
       </main>
 
@@ -327,6 +477,7 @@ export default function App() {
         isOpen={contactOpen}
         defaultTopic={contactTopic}
         onClose={() => setContactOpen(false)}
+        onSubmitInquiry={handleSubmitInquiry}
       />
 
       <EpkModal
@@ -340,7 +491,7 @@ export default function App() {
         items={bagItems}
         onClose={() => setBagOpen(false)}
         onUpdateQty={handleUpdateBagQty}
-        onCheckoutComplete={() => setBagItems([])}
+        onCheckoutComplete={handleMerchCheckout}
       />
 
       <LightboxModal
@@ -351,7 +502,9 @@ export default function App() {
 
       <VideoModal
         video={selectedVideo}
-        isPlaying={Boolean(selectedVideo && isPlaying && activeTrackId === selectedVideo.linkedTrackId)}
+        isPlaying={Boolean(
+          selectedVideo && isPlaying && activeTrackId === selectedVideo.linkedTrackId
+        )}
         onTogglePreviewAudio={handleTogglePlayById}
         onClose={() => setSelectedVideo(null)}
       />

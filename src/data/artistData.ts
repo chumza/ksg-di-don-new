@@ -47,7 +47,7 @@ export interface TourEvent {
   title: string;
   venue: string;
   time: string;
-  status: 'On Sale' | 'Early Bird' | 'VIP Only';
+  status: 'On Sale' | 'Early Bird' | 'VIP Only' | 'Sold Out';
   ctaLabel: string;
   basePrice: number;
   availableSeats: number;

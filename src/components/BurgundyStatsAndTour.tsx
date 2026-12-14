@@ -10,6 +10,7 @@ import {
 } from '../data/artistData';
 
 interface BurgundyStatsAndTourProps {
+  shows?: TourEvent[];
   reservedCounts: Record<string, number>;
   onSelectEvent: (event: TourEvent) => void;
   onPlayLeadSingle: () => void;
@@ -39,6 +40,7 @@ function PixelChainAccent({ className }: { className?: string }) {
 }
 
 export function BurgundyStatsAndTour({
+  shows = TOUR_EVENTS,
   reservedCounts,
   onSelectEvent,
   onPlayLeadSingle,
@@ -218,9 +220,10 @@ export function BurgundyStatsAndTour({
         </div>
 
         <div className="border-t border-white/60">
-          {TOUR_EVENTS.map((event) => {
+          {shows.map((event) => {
             const bookedCount = reservedCounts[event.id] || 0;
             const remaining = Math.max(0, event.availableSeats - bookedCount);
+            const isSoldOut = event.status === 'Sold Out' || remaining === 0;
 
             return (
               <div
@@ -267,12 +270,12 @@ export function BurgundyStatsAndTour({
                 <div className="md:col-span-3 md:flex md:justify-end">
                   <button
                     type="button"
-                    disabled={remaining === 0}
+                    disabled={isSoldOut}
                     onClick={() => onSelectEvent(event)}
                     aria-label={`${event.ctaLabel} for ${event.title}`}
                     className="w-full sm:w-auto px-8 py-3.5 bg-[#0E0D15] hover:bg-[#FF785A] disabled:opacity-50 text-white font-display text-[14px] font-medium rounded-[5px] transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                   >
-                    {remaining === 0 ? 'Sold Out' : event.ctaLabel}
+                    {isSoldOut ? 'Sold Out' : event.ctaLabel}
                   </button>
                 </div>
               </div>

@@ -13,6 +13,7 @@ import { formatCommentCount, isValidEmail } from '../utils/storeLogic';
 
 interface DarkEditorialAndFooterProps {
   articles: ReviewArticle[];
+  merchProducts?: MerchProduct[];
   bagCount: number;
   onOpenArticle: (article: ReviewArticle) => void;
   onOpenContact: () => void;
@@ -20,6 +21,8 @@ interface DarkEditorialAndFooterProps {
   onOpenLightbox: (item: GalleryItem) => void;
   onAddToBag: (product: MerchProduct, size: MerchSize) => void;
   onOpenBag: () => void;
+  onSubscribeDispatch?: (email: string) => Promise<void>;
+  onOpenAdmin?: () => void;
 }
 
 const SIZES: MerchSize[] = ['S', 'M', 'L', 'XL'];
@@ -122,6 +125,7 @@ function MerchCard({
 
 export function DarkEditorialAndFooter({
   articles,
+  merchProducts = MERCH_PRODUCTS,
   bagCount,
   onOpenArticle,
   onOpenContact,
@@ -129,21 +133,34 @@ export function DarkEditorialAndFooter({
   onOpenLightbox,
   onAddToBag,
   onOpenBag,
+  onSubscribeDispatch,
+  onOpenAdmin,
 }: DarkEditorialAndFooterProps) {
   const [featuredArticle, secondArticle, thirdArticle] = articles;
   const [dispatchEmail, setDispatchEmail] = useState('');
   const [dispatchError, setDispatchError] = useState('');
   const [dispatchJoined, setDispatchJoined] = useState(false);
+  const [dispatchSubmitting, setDispatchSubmitting] = useState(false);
 
-  const handleDispatchSubmit = (e: FormEvent) => {
+  const handleDispatchSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!isValidEmail(dispatchEmail)) {
       setDispatchError('Please enter a valid email address.');
       return;
     }
     setDispatchError('');
-    setDispatchJoined(true);
-    setDispatchEmail('');
+    setDispatchSubmitting(true);
+    try {
+      if (onSubscribeDispatch) {
+        await onSubscribeDispatch(dispatchEmail.trim());
+      }
+      setDispatchJoined(true);
+      setDispatchEmail('');
+    } catch {
+      setDispatchError('Unable to subscribe right now. Please try again shortly.');
+    } finally {
+      setDispatchSubmitting(false);
+    }
   };
 
   return (
@@ -172,7 +189,7 @@ export function DarkEditorialAndFooter({
         </div>
 
         <div className="mt-12 grid grid-cols-1 lg:grid-cols-2 gap-8">
-          {MERCH_PRODUCTS.map((product) => (
+          {merchProducts.map((product) => (
             <MerchCard key={product.id} product={product} onAddToBag={onAddToBag} />
           ))}
         </div>
@@ -385,9 +402,10 @@ export function DarkEditorialAndFooter({
               />
               <button
                 type="submit"
-                className="px-6 py-3 bg-[#FF785A] hover:bg-[#ff6442] text-white font-display text-[13px] font-medium rounded-[6px] transition-colors whitespace-nowrap cursor-pointer"
+                disabled={dispatchSubmitting}
+                className="px-6 py-3 bg-[#FF785A] hover:bg-[#ff6442] disabled:opacity-60 text-white font-display text-[13px] font-medium rounded-[6px] transition-colors whitespace-nowrap cursor-pointer"
               >
-                Join Dispatch
+                {dispatchSubmitting ? 'Joining...' : 'Join Dispatch'}
               </button>
             </form>
           )}
@@ -559,6 +577,21 @@ export function DarkEditorialAndFooter({
               >
                 Direct Booking
               </button>
+              {onOpenAdmin && (
+                <>
+                  <span aria-hidden="true" className="mx-2">
+                    ·
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="footer-studio-admin"
+                    onClick={onOpenAdmin}
+                    className="text-white/80 hover:text-[#FF785A] transition-colors cursor-pointer"
+                  >
+                    Studio Admin
+                  </button>
+                </>
+              )}
             </p>
           </div>
         </div>

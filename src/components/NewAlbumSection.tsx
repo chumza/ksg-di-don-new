@@ -15,6 +15,8 @@ import { formatTrackDurationCompact } from '../utils/storeLogic';
 import { AudioPlayerBar } from './AudioPlayerCard';
 
 interface NewAlbumSectionProps {
+  albumTracks?: AudioTrack[];
+  roadsideTracks?: AudioTrack[];
   activeTrackId: string;
   isPlaying: boolean;
   trackTimes: Record<string, number>;
@@ -31,6 +33,8 @@ interface NewAlbumSectionProps {
 type CatalogTab = 'singles' | 'archive' | 'credits';
 
 export function NewAlbumSection({
+  albumTracks = ALBUM_TRACKS,
+  roadsideTracks = ROADSIDE_MELODIES,
   activeTrackId,
   isPlaying,
   trackTimes,
@@ -43,15 +47,18 @@ export function NewAlbumSection({
   onToggleMute,
   onOpenVideo,
 }: NewAlbumSectionProps) {
-  const [selectedAlbumTrackId, setSelectedAlbumTrackId] = useState<string>(ALBUM_TRACKS[0].id);
+  const safeAlbumTracks = albumTracks.length > 0 ? albumTracks : ALBUM_TRACKS;
+  const safeRoadsideTracks = roadsideTracks.length > 0 ? roadsideTracks : ROADSIDE_MELODIES;
+
+  const [selectedAlbumTrackId, setSelectedAlbumTrackId] = useState<string>(safeAlbumTracks[0].id);
   const [selectedVideo, setSelectedVideo] = useState<OfficialVideo>(OFFICIAL_VIDEOS[0]);
   const [catalogTab, setCatalogTab] = useState<CatalogTab>('singles');
   const [testimonialIdx, setTestimonialIdx] = useState(0);
 
   const displayedAlbumTrack =
-    ALBUM_TRACKS.find((t) => t.id === activeTrackId) ||
-    ALBUM_TRACKS.find((t) => t.id === selectedAlbumTrackId) ||
-    ALBUM_TRACKS[0];
+    safeAlbumTracks.find((t) => t.id === activeTrackId) ||
+    safeAlbumTracks.find((t) => t.id === selectedAlbumTrackId) ||
+    safeAlbumTracks[0];
 
   const isAlbumTrackPlaying = isPlaying && activeTrackId === displayedAlbumTrack.id;
   const activeTestimonial = TESTIMONIALS[testimonialIdx];
@@ -173,7 +180,7 @@ export function NewAlbumSection({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {ROADSIDE_MELODIES.map((ep) => {
+            {safeRoadsideTracks.map((ep) => {
               const epPlaying = isPlaying && activeTrackId === ep.id;
               return (
                 <div
@@ -257,7 +264,7 @@ export function NewAlbumSection({
             >
               {(
                 [
-                  { id: 'singles', label: '2026 Singles (6)' },
+                  { id: 'singles', label: `2026 Singles (${safeAlbumTracks.length})` },
                   { id: 'archive', label: 'Essentials & EPs' },
                   { id: 'credits', label: 'Producer Credits' },
                 ] as const
@@ -379,7 +386,7 @@ export function NewAlbumSection({
                   aria-label="KSG Di Don 2026 singles tracklist"
                   className="divide-y divide-black/[0.09] px-1"
                 >
-                  {ALBUM_TRACKS.map((track, idx) => {
+                  {safeAlbumTracks.map((track, idx) => {
                     const isSelected = displayedAlbumTrack.id === track.id;
                     const isTrackCurrentlyPlaying = isPlaying && activeTrackId === track.id;
 
@@ -470,10 +477,10 @@ export function NewAlbumSection({
                 </span>
                 <button
                   type="button"
-                  onClick={() => handleTrackRowClick(ALBUM_TRACKS[0])}
+                  onClick={() => handleTrackRowClick(safeAlbumTracks[0])}
                   className="text-[13px] font-medium text-[#0E0D15] hover:text-[#FF785A] transition-colors cursor-pointer"
                 >
-                  Play Chitekete
+                  Play {safeAlbumTracks[0].title}
                 </button>
               </div>
             </div>

@@ -29,6 +29,7 @@ import {
 import {
   calculateBagSummary,
   calculateTicketPricing,
+  isValidEmail,
   validateCommentInput,
   validateContactForm,
   validateTicketForm,
@@ -47,11 +48,22 @@ function useEscapeClose(isOpen: boolean, onClose: () => void) {
 }
 
 /* ==================== 1. TICKET BOOKING MODAL ==================== */
+export interface TicketOrderPayload {
+  reference: string;
+  showId: string;
+  showTitle: string;
+  tierName: string;
+  quantity: number;
+  totalAmount: number;
+  fullName: string;
+  email: string;
+}
+
 interface TicketBookingModalProps {
   event: TourEvent | null;
   alreadyBooked: number;
   onClose: () => void;
-  onConfirmReservation: (eventId: string, quantity: number) => void;
+  onConfirmReservation: (payload: TicketOrderPayload) => Promise<void> | void;
 }
 
 export function TicketBookingModal({
@@ -65,6 +77,7 @@ export function TicketBookingModal({
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submitting, setSubmitting] = useState(false);
   const [confirmedRef, setConfirmedRef] = useState<string | null>(null);
 
   useEscapeClose(Boolean(event), onClose);
@@ -76,6 +89,7 @@ export function TicketBookingModal({
       setFullName('');
       setEmail('');
       setErrors({});
+      setSubmitting(false);
       setConfirmedRef(null);
     }
   }, [event]);
@@ -86,7 +100,7 @@ export function TicketBookingModal({
   const selectedTier = TICKET_TIERS.find((t) => t.id === tierId) || TICKET_TIERS[0];
   const pricing = calculateTicketPricing(event.basePrice, selectedTier.priceDelta, quantity);
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const validation = validateTicketForm({
       fullName,
@@ -99,8 +113,27 @@ export function TicketBookingModal({
       return;
     }
     setErrors({});
-    onConfirmReservation(event.id, quantity);
-    setConfirmedRef(`KSG-${event.day}-${Math.floor(1000 + Math.random() * 9000)}`);
+    setSubmitting(true);
+    const reference = `KSG-${event.day.replace(/[^a-zA-Z0-9]/g, '')}-${Math.floor(
+      1000 + Math.random() * 9000
+    )}`;
+    try {
+      await onConfirmReservation({
+        reference,
+        showId: event.id,
+        showTitle: event.title,
+        tierName: selectedTier.name,
+        quantity,
+        totalAmount: pricing.total,
+        fullName: fullName.trim(),
+        email: email.trim(),
+      });
+      setConfirmedRef(reference);
+    } catch {
+      setErrors({ submit: 'Could not save reservation right now. Please try again.' });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -291,11 +324,20 @@ export function TicketBookingModal({
                 </div>
               </div>
 
+              {errors.submit && (
+                <p role="alert" className="text-[12px] text-[#FF8F76]">
+                  {errors.submit}
+                </p>
+              )}
+
               <button
                 type="submit"
-                className="w-full py-3.5 bg-[#FF785A] hover:bg-[#ff6442] text-white font-display text-[14px] font-medium rounded-[6px] transition-colors cursor-pointer"
+                disabled={submitting}
+                className="w-full py-3.5 bg-[#FF785A] hover:bg-[#ff6442] disabled:opacity-60 text-white font-display text-[14px] font-medium rounded-[6px] transition-colors cursor-pointer"
               >
-                Confirm Reservation · ${pricing.total.toFixed(2)}
+                {submitting
+                  ? 'Confirming Reservation...'
+                  : `Confirm Reservation · $${pricing.total.toFixed(2)}`}
               </button>
             </form>
           )}
@@ -473,14 +515,26 @@ interface ContactModalProps {
   isOpen: boolean;
   defaultTopic?: string;
   onClose: () => void;
+  onSubmitInquiry?: (payload: {
+    name: string;
+    email: string;
+    inquiryType: string;
+    message: string;
+  }) => Promise<void> | void;
 }
 
-export function ContactModal({ isOpen, defaultTopic, onClose }: ContactModalProps) {
+export function ContactModal({
+  isOpen,
+  defaultTopic,
+  onClose,
+  onSubmitInquiry,
+}: ContactModalProps) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [inquiryType, setInquiryType] = useState(defaultTopic || 'Live Show Booking');
   const [message, setMessage] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
 
   useEscapeClose(isOpen, onClose);
@@ -492,13 +546,14 @@ export function ContactModal({ isOpen, defaultTopic, onClose }: ContactModalProp
       setInquiryType(defaultTopic || 'Live Show Booking');
       setMessage('');
       setErrors({});
+      setSubmitting(false);
       setSubmitted(false);
     }
   }, [isOpen, defaultTopic]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const res = validateContactForm({ name, email, inquiryType, message });
     if (!res.valid) {
@@ -506,7 +561,22 @@ export function ContactModal({ isOpen, defaultTopic, onClose }: ContactModalProp
       return;
     }
     setErrors({});
-    setSubmitted(true);
+    setSubmitting(true);
+    try {
+      if (onSubmitInquiry) {
+        await onSubmitInquiry({
+          name: name.trim(),
+          email: email.trim(),
+          inquiryType,
+          message: message.trim(),
+        });
+      }
+      setSubmitted(true);
+    } catch {
+      setErrors({ submit: 'Could not send inquiry right now. Please try again shortly.' });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -633,11 +703,18 @@ export function ContactModal({ isOpen, defaultTopic, onClose }: ContactModalProp
               )}
             </div>
 
+            {errors.submit && (
+              <p role="alert" className="text-[12px] text-[#FF8F76]">
+                {errors.submit}
+              </p>
+            )}
+
             <button
               type="submit"
-              className="w-full py-3.5 bg-[#FF785A] hover:bg-[#ff6442] text-white font-display text-[14px] font-medium rounded-[6px] transition-colors cursor-pointer"
+              disabled={submitting}
+              className="w-full py-3.5 bg-[#FF785A] hover:bg-[#ff6442] disabled:opacity-60 text-white font-display text-[14px] font-medium rounded-[6px] transition-colors cursor-pointer"
             >
-              Send Booking Inquiry
+              {submitting ? 'Sending Inquiry...' : 'Send Booking Inquiry'}
             </button>
           </form>
         )}
@@ -788,12 +865,22 @@ export function EpkModal({ isOpen, onClose, onBookArtist }: EpkModalProps) {
 }
 
 /* ==================== 5. SHOPPING BAG MODAL ==================== */
+export interface MerchCheckoutPayload {
+  reference: string;
+  customerName: string;
+  customerEmail: string;
+  shippingCity: string;
+  itemsSummary: string;
+  itemCount: number;
+  subtotal: number;
+}
+
 interface ShoppingBagModalProps {
   isOpen: boolean;
   items: BagItem[];
   onClose: () => void;
   onUpdateQty: (key: string, delta: number) => void;
-  onCheckoutComplete: () => void;
+  onCheckoutComplete: (payload: MerchCheckoutPayload) => Promise<void> | void;
 }
 
 export function ShoppingBagModal({
@@ -803,21 +890,66 @@ export function ShoppingBagModal({
   onUpdateQty,
   onCheckoutComplete,
 }: ShoppingBagModalProps) {
-  const [checkedOut, setCheckedOut] = useState(false);
+  const [checkedOutRef, setCheckedOutRef] = useState<string | null>(null);
+  const [customerName, setCustomerName] = useState('');
+  const [customerEmail, setCustomerEmail] = useState('');
+  const [shippingCity, setShippingCity] = useState('');
+  const [checkoutError, setCheckoutError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   useEscapeClose(isOpen, onClose);
 
   useEffect(() => {
-    if (isOpen) setCheckedOut(false);
+    if (isOpen) {
+      setCheckedOutRef(null);
+      setCheckoutError('');
+      setSubmitting(false);
+    }
   }, [isOpen]);
 
   if (!isOpen) return null;
 
   const summary = calculateBagSummary(items);
 
-  const handleCheckout = () => {
-    onCheckoutComplete();
-    setCheckedOut(true);
+  const handleCheckout = async (e: FormEvent) => {
+    e.preventDefault();
+    if (customerName.trim().length < 2) {
+      setCheckoutError('Enter your name for the Studio Capsule dispatch.');
+      return;
+    }
+    if (!isValidEmail(customerEmail)) {
+      setCheckoutError('Enter a valid email address for order tracking.');
+      return;
+    }
+    if (shippingCity.trim().length < 2) {
+      setCheckoutError('Enter your destination city & country (e.g. Harare, Zimbabwe).');
+      return;
+    }
+    setCheckoutError('');
+    setSubmitting(true);
+    const reference = `CAPSULE-${Math.floor(10000 + Math.random() * 90000)}`;
+    const itemsSummary = items
+      .map((item) => `${item.quantity}x ${item.name} (${item.size})`)
+      .join(', ');
+    try {
+      await onCheckoutComplete({
+        reference,
+        customerName: customerName.trim(),
+        customerEmail: customerEmail.trim(),
+        shippingCity: shippingCity.trim(),
+        itemsSummary,
+        itemCount: summary.count,
+        subtotal: summary.subtotal,
+      });
+      setCheckedOutRef(reference);
+      setCustomerName('');
+      setCustomerEmail('');
+      setShippingCity('');
+    } catch {
+      setCheckoutError('Unable to reserve your order right now. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -846,10 +978,13 @@ export function ShoppingBagModal({
         </div>
 
         <div className="flex-1 overflow-y-auto p-6">
-          {checkedOut ? (
+          {checkedOutRef ? (
             <div className="py-16 text-center">
               <CheckCircle2 className="w-12 h-12 text-[#4DC496] mx-auto" />
               <h3 className="mt-4 font-display text-[22px] font-medium">Order Reserved</h3>
+              <p className="mt-2 font-mono-tabular text-[13px] text-[#FF785A]">
+                Reference: {checkedOutRef}
+              </p>
               <p className="mt-2 text-[14px] text-[#BDBCC6]">
                 Thank you for supporting Don Nation. Ships worldwide from Cape Town with tracking
                 sent to your inbox.
@@ -917,22 +1052,57 @@ export function ShoppingBagModal({
           )}
         </div>
 
-        {!checkedOut && items.length > 0 && (
-          <div className="p-6 border-t border-white/10 space-y-4">
-            <div className="flex items-center justify-between text-[15px]">
+        {!checkedOutRef && items.length > 0 && (
+          <form onSubmit={handleCheckout} noValidate className="p-6 border-t border-white/10 space-y-3">
+            <div className="space-y-2.5">
+              <input
+                type="text"
+                aria-label="Your full name"
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+                placeholder="Full Name"
+                className="w-full px-3.5 py-2.5 bg-white/[0.06] border border-white/15 rounded-[5px] text-[13px] text-white placeholder:text-white/35 focus:outline-none focus:border-[#FF785A]"
+              />
+              <input
+                type="email"
+                aria-label="Your email address"
+                value={customerEmail}
+                onChange={(e) => setCustomerEmail(e.target.value)}
+                placeholder="Email for tracking"
+                className="w-full px-3.5 py-2.5 bg-white/[0.06] border border-white/15 rounded-[5px] text-[13px] text-white placeholder:text-white/35 focus:outline-none focus:border-[#FF785A]"
+              />
+              <input
+                type="text"
+                aria-label="Shipping city and country"
+                value={shippingCity}
+                onChange={(e) => setShippingCity(e.target.value)}
+                placeholder="Shipping City (e.g. Cape Town, ZA)"
+                className="w-full px-3.5 py-2.5 bg-white/[0.06] border border-white/15 rounded-[5px] text-[13px] text-white placeholder:text-white/35 focus:outline-none focus:border-[#FF785A]"
+              />
+            </div>
+
+            {checkoutError && (
+              <p role="alert" className="text-[12px] text-[#FF8F76]">
+                {checkoutError}
+              </p>
+            )}
+
+            <div className="flex items-center justify-between text-[15px] pt-1">
               <span className="text-[#BDBCC6]">Subtotal (Ships from Cape Town)</span>
               <span data-testid="bag-subtotal" className="font-mono-tabular font-medium text-white">
                 ${summary.subtotal.toFixed(2)}
               </span>
             </div>
             <button
-              type="button"
-              onClick={handleCheckout}
-              className="w-full py-3.5 bg-[#FF785A] hover:bg-[#ff6442] text-white font-display text-[14px] font-medium rounded-[6px] transition-colors cursor-pointer"
+              type="submit"
+              disabled={submitting}
+              className="w-full py-3.5 bg-[#FF785A] hover:bg-[#ff6442] disabled:opacity-60 text-white font-display text-[14px] font-medium rounded-[6px] transition-colors cursor-pointer"
             >
-              Reserve Merch Order · ${summary.subtotal.toFixed(2)}
+              {submitting
+                ? 'Reserving Order...'
+                : `Reserve Merch Order · $${summary.subtotal.toFixed(2)}`}
             </button>
-          </div>
+          </form>
         )}
       </div>
     </div>
