@@ -1,0 +1,6 @@
+{
+  "name": "Muzica — Velvet Hour | Hip-Hop Artist",
+  "description": "Official Hip-Hop Artist showcase for Velvet Hour & Muzica featuring interactive album streaming, tour ticket reservations, editorial music reviews, and artist booking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
